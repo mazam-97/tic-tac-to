@@ -1,0 +1,27 @@
+{
+  "name": "next-ts-tictactoe",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "node server/server.mjs",
+    "build": "next build",
+    "start": "NODE_ENV=production node server/server.mjs",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "next": "^16.0.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.7.2",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
+    "@types/ws": "^8.18.1",
+    "eslint": "^9.38.0",
+    "eslint-config-next": "^16.0.0",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  }
+}
