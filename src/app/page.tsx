@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { signIn, signOut, useSession } from "next-auth/react";
 import Block from "@/components/Block";
 
 type Board = Array<string | null>;
@@ -29,6 +30,7 @@ const toWebSocketUrl = (value: string) => {
 };
 
 export default function Home() {
+  const { data: session, status: authStatus } = useSession();
   const [squares, setSquares] = useState<Board>(initialBoard);
   const [isX, setIsX] = useState(true);
   const [isPlayersTurn, setIsPlayersTurn] = useState(true);
@@ -44,15 +46,17 @@ export default function Home() {
   const [ws, setWs] = useState<WebSocket | null>(null);
   const [gameId, setGameId] = useState<string | null>(null);
   const [player, setPlayer] = useState<"X" | "O" | null>(null);
-  const [onlineName, setOnlineName] = useState("");
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
   const [onlineStatus, setOnlineStatus] = useState("");
+  const [isAuthenticatedOnline, setIsAuthenticatedOnline] = useState(false);
   const [incomingInvite, setIncomingInvite] = useState<Invite | null>(null);
   const [pendingInviteTo, setPendingInviteTo] = useState<string | null>(null);
   const [pendingInviteName, setPendingInviteName] = useState("");
   const [opponentName, setOpponentName] = useState("");
   const [isConnectingOnline, setIsConnectingOnline] = useState(false);
   const playerRef = useRef<"X" | "O" | null>(null);
+  const isSignedIn = authStatus === "authenticated";
+  const sessionPlayerName = session?.user?.name?.trim() || "";
 
   const getWinLine = (line: number[] | null): WinLine | null => {
     if (!line) return null;
@@ -176,6 +180,11 @@ export default function Home() {
   };
 
   const playOnline = () => {
+    if (!isSignedIn) {
+      void signIn("google", { callbackUrl: window.location.href }, { prompt: "select_account" });
+      return;
+    }
+
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
       ws.close();
     }
@@ -191,7 +200,8 @@ export default function Home() {
     setIncomingInvite(null);
     setPendingInviteTo(null);
     setPendingInviteName("");
-    setOnlineStatus("Enter your name and join the lobby.");
+    setOnlineStatus(isSignedIn ? "Join the lobby to start matchmaking." : "Sign in to play online multiplayer.");
+    setIsAuthenticatedOnline(false);
     setOpponentName("");
     setShowStartScreen(false);
     setOnlinePlayer(true);
@@ -200,34 +210,64 @@ export default function Home() {
     setToss(false);
   };
 
-  const connectToOnlineLobby = () => {
-    if (!onlineName.trim()) {
-      setOnlineStatus("Please enter your name before joining.");
+  const connectToOnlineLobby = async () => {
+    if (!isSignedIn || !sessionPlayerName) {
+      setOnlineStatus("Please sign in before joining the online lobby.");
       return;
     }
     if (isConnectingOnline) return;
-
     setIsConnectingOnline(true);
 
-    const websocketUrl = onlineServerUrl?.trim() || "";
-    if (!websocketUrl) {
+    let wsAuthToken = "";
+    try {
+      const response = await fetch("/api/ws-token");
+      if (!response.ok) {
+        setIsConnectingOnline(false);
+        setOnlineStatus("Authentication expired. Please sign in again.");
+        return;
+      }
+      const payload = (await response.json()) as { token?: string };
+      wsAuthToken = payload.token?.trim() || "";
+      if (!wsAuthToken) {
+        setIsConnectingOnline(false);
+        setOnlineStatus("Unable to create a multiplayer auth token.");
+        return;
+      }
+    } catch {
       setIsConnectingOnline(false);
-      setOnlineStatus("Online server URL is not configured.");
+      setOnlineStatus("Unable to authenticate right now. Please retry.");
       return;
     }
+
+    const websocketUrl = onlineServerUrl?.trim() || "http://localhost:3001";
 
     const websocket = new WebSocket(toWebSocketUrl(websocketUrl));
     setWs(websocket);
 
     websocket.onopen = () => {
       setIsConnectingOnline(false);
-      setOnlineStatus("Connected. Joining lobby...");
-      websocket.send(JSON.stringify({ type: "join", name: onlineName.trim() }));
+      setOnlineStatus("Connected. Authenticating...");
+      websocket.send(
+        JSON.stringify({
+          type: "authenticate",
+          token: wsAuthToken,
+        }),
+      );
     };
 
     websocket.onmessage = (event) => {
       const data = JSON.parse(event.data as string);
       switch (data.type) {
+        case "authenticated":
+          setIsAuthenticatedOnline(true);
+          setOnlineStatus("Authenticated. Joining lobby...");
+          websocket.send(JSON.stringify({ type: "join", name: sessionPlayerName }));
+          break;
+        case "authentication_failed":
+          setIsAuthenticatedOnline(false);
+          setOnlineStatus(data.message || "Authentication failed. Please check your token.");
+          websocket.close();
+          break;
         case "joined":
           setOnlineStatus(`Welcome ${data.name}. Send a request to start playing.`);
           break;
@@ -303,6 +343,9 @@ export default function Home() {
           setOnlineStatus(data.message || "Opponent left. You are back in the lobby.");
           break;
         case "error":
+          if (data.code === "UNAUTHENTICATED") {
+            setIsAuthenticatedOnline(false);
+          }
           setOnlineStatus(data.message || "Something went wrong.");
           setPendingInviteTo(null);
           break;
@@ -327,6 +370,7 @@ export default function Home() {
       setPendingInviteTo(null);
       setPendingInviteName("");
       setOpponentName("");
+      setIsAuthenticatedOnline(false);
       setOnlineStatus("Disconnected from online server.");
     };
   };
@@ -465,13 +509,13 @@ export default function Home() {
         <div className="hero">
           <h1 className="title">Tic Tac Toe</h1>
           <p className="subtitle">
-            Choose Single Player, Two Player, or Online Multiplayer to start your next Tic Tac Toe match.
+            Pick a game mode: Single Player, Two Player, or Online Multiplayer.
           </p>
           <div className="mode-buttons">
             <button className="mode-button" onClick={playWithComputer}>
               Single Player
             </button>
-            <button className="mode-button secondary" onClick={playWithAnotherPlayer}>
+            <button className="mode-button" onClick={playWithAnotherPlayer}>
               Two Player
             </button>
             <button className="mode-button" onClick={playOnline}>
@@ -486,20 +530,40 @@ export default function Home() {
               <h2 className="status-title">Online Lobby</h2>
               {!ws ? (
                 <>
-                  <input
-                    className="name-input"
-                    type="text"
-                    value={onlineName}
-                    onChange={(e) => setOnlineName(e.target.value)}
-                    placeholder="Enter your name"
-                  />
-                  <button className="action-button" onClick={connectToOnlineLobby} disabled={isConnectingOnline}>
-                    {isConnectingOnline ? "Connecting..." : "Join Lobby"}
-                  </button>
+                  {!isSignedIn ? (
+                    <>
+                      <button
+                        className="action-button"
+                        onClick={() => void signIn("google", { callbackUrl: window.location.href }, { prompt: "select_account" })}
+                      >
+                        Continue with Google
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="status-message">Signed in as {sessionPlayerName}.</p>
+                      <div className="mode-buttons">
+                        <button className="action-button" onClick={() => void connectToOnlineLobby()} disabled={isConnectingOnline}>
+                          {isConnectingOnline ? "Connecting..." : "Join Lobby"}
+                        </button>
+                        <button
+                          className="mode-button secondary"
+                          onClick={() => {
+                            void signOut({ redirect: false });
+                            setOnlineStatus("Signed out. Sign in again to play online.");
+                          }}
+                        >
+                          Sign Out
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </>
               ) : (
                 <>
-                  <p className="status-message">{onlineStatus || "Choose an online player to invite."}</p>
+                  <p className="status-message">
+                    {onlineStatus || (isAuthenticatedOnline ? "Choose an online player to invite." : "Authenticating...")}
+                  </p>
                   {incomingInvite && (
                     <div className="invite-panel">
                       <p className="status-message">{incomingInvite.fromName} wants to play with you.</p>
@@ -554,7 +618,7 @@ export default function Home() {
             <div className="board-shell" style={{ position: "relative" }}>
               {onlinePlayer && (
                 <div className="status-turn">
-                  {onlineName || "You"} ({player}) vs {activeOpponentName}
+                  {sessionPlayerName || "You"} ({player}) vs {activeOpponentName}
                 </div>
               )}
               <div className="board-container">
@@ -615,7 +679,7 @@ export default function Home() {
                     {onlinePlayer && !gameResult && (
                       <div className="status-turn">
                         Opponent: {activeOpponentName} |{" "}
-                        {isPlayersTurn ? `${onlineName || "You"}'s turn` : `${activeOpponentName}'s turn`}
+                        {isPlayersTurn ? `${sessionPlayerName || "You"}'s turn` : `${activeOpponentName}'s turn`}
                       </div>
                     )}
                   </>

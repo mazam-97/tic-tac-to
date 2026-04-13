@@ -24,6 +24,23 @@ Configure the online WebSocket backend:
 echo "NEXT_PUBLIC_WEBSOCKET_URL=https://tic-tac-to-ws.onrender.com" > .env.local
 ```
 
+Configure NextAuth secret (required for authenticated sessions):
+
+```bash
+echo "AUTH_SECRET=replace-with-a-long-random-secret" >> .env.local
+```
+
+Configure Google OAuth credentials:
+
+```bash
+echo "GOOGLE_CLIENT_ID=your-google-client-id" >> .env.local
+echo "GOOGLE_CLIENT_SECRET=your-google-client-secret" >> .env.local
+```
+
+Online multiplayer now requires NextAuth sign-in first. After sign-in, the app mints a short-lived JWT from `/api/ws-token` and sends it in the WebSocket `authenticate` event.
+
+Your WebSocket backend should verify this JWT with the same `AUTH_SECRET`.
+
 Start the app:
 
 ```bash

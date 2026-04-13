@@ -9,11 +9,14 @@
     "lint": "eslint ."
   },
   "dependencies": {
+    "jsonwebtoken": "^9.0.3",
     "next": "^16.0.0",
+    "next-auth": "^4.24.13",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^24.7.2",
     "@types/react": "^19.2.2",
     "@types/react-dom": "^19.2.2",
